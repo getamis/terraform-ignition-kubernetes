@@ -726,16 +726,27 @@ export HOSTNAME_FQDN=$(hostname)
 export HOST_IP=$(ip -o route get 8.8.8.8 | sed -e 's/^.* src \([^ ]*\) .*$/\1/')
 export MAX_PODS="110"
 
+# Query IMDS with an IMDSv2 session token; fall back to IMDSv1 if no token is returned.
+imds_get() {
+  local token
+  token=$(curl -s -m 5 --retry 3 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) || token=""
+  if [[ -n "$token" ]]; then
+    curl -s -m 5 --retry 3 -H "X-aws-ec2-metadata-token: ${token}" "http://169.254.169.254/latest/$1" || true
+  else
+    curl -s -m 5 --retry 3 "http://169.254.169.254/latest/$1" || true
+  fi
+}
+
 set +o pipefail
 if [[ $CLOUD_PROVIDER == "aws" ]]; then 
-  export HOSTNAME=$(curl -s http://169.254.169.254/latest/meta-data/local-hostname | cut -d '.' -f 1)
-  export AZ=$(curl -s http://169.254.169.254/latest/meta-data/placement/availability-zone)
-  export INSTANCE_ID=$(curl -s http://169.254.169.254/latest/meta-data/instance-id)
-  export HOSTNAME_FQDN=$(curl -s http://169.254.169.254/latest/meta-data/local-hostname)
+  export HOSTNAME=$(imds_get meta-data/local-hostname | cut -d '.' -f 1)
+  export AZ=$(imds_get meta-data/placement/availability-zone)
+  export INSTANCE_ID=$(imds_get meta-data/instance-id)
+  export HOSTNAME_FQDN=$(imds_get meta-data/local-hostname)
   export PROVIDER_ID=aws:///${AZ}/${INSTANCE_ID}
-  export HOST_IP=$(curl -s http://169.254.169.254/latest/meta-data/local-ipv4)
+  export HOST_IP=$(imds_get meta-data/local-ipv4)
   if [[ $NETWORK_PLUGIN == "amazon-vpc" ]]; then 
-    INSTANCE_TYPE=$(curl -s http://169.254.169.254/latest/meta-data/instance-type)
+    INSTANCE_TYPE=$(imds_get meta-data/instance-type)
     export MAX_PODS=$(echo "$ENI_PODS" | grep ^$INSTANCE_TYPE | awk '{print $2}')
   fi
 fi
